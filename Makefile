@@ -1,14 +1,14 @@
 .PHONY: install run debug test clean lint lint-strict
 
 UV			= uv run
-MYPY_FLAGS	= --warn-return-any --warn-unused-ignores
-			  --ignore-missing-imports --disallow-untyped-defs
-			  --check-untyped-defs
+MYPY_FLAGS = --warn-return-any --warn-unused-ignores \
+             --ignore-missing-imports --disallow-untyped-defs \
+             --check-untyped-defs
 
 install:
 	uv sync --locked
 run:
-	$(UV) python -m src
+	$(UV) python3 -m src
 debug:
 	$(UV) python3 -m pdb -m src
 test:
