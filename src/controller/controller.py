@@ -1,3 +1,11 @@
+import sys
+
+from json import JSONDecodeError
+from pydantic import ValidationError
+
+from src.service import InputHandler, OutputHandler
+from src.model import FunctionDefinition, UserPrompt, Parameter, Output
+
 def run_app(func_def: str, input: str, output: str) -> int:
     """Run the maze TUI application and report configuration errors.
 
@@ -12,34 +20,41 @@ def run_app(func_def: str, input: str, output: str) -> int:
     Returns:
         1 if ends with error, otherwise 0
     """
-    try:
-        func_def_data: dict[str, str | str] = InputHandler.get_config_data(config_file)
-        input_data:
-    except (OSError, UnicodeError, ValueError) as e:
-        cp.error(f"{e}")
-        return 1
+    input_handler = InputHandler()
 
     try:
-        generator = MazeGenerator(config_data)
+        func_def_data: list[dict[str, str | dict[str, str | dict[str, str]]]] = input_handler.get_data(func_def)
+        user_prompt_data: list[dict[str, str | dict[str, str | dict[str, str]]]] = input_handler.get_data(input)
+    except (OSError, UnicodeError, ValueError, JSONDecodeError) as e:
+        print(f"{e}", file=sys.stderr,)
+        return 1
+
+    tools = []
+    prompts = []
+
+    try:
+        for tool in func_def_data:
+            tools.append(FunctionDefinition.model_validate(tool))
+
+        for prompt in user_prompt_data:
+            prompts.append(UserPrompt.model_validate(prompt))
     except ValidationError as e:
-        cp.error("Config Validation Error(s):")
+        print("Config Validation Error(s):")
         for error in e.errors():
             field = f"{error['loc'][0]}: " if error['loc'] else ""
-            cp.error(f"  - {field}{error['msg']}")
+            print(f"  - {field}{error['msg']}", file=sys.stderr,)
         return 1
 
-    option: MenuOption | None = None
-    error_msg = ""
+    output_data: list[Output] = []
 
+    output_handler = OutputHandler()
     try:
-
+        output_handler.save_output(output, output_data)
     except OSError as e:
-        cp.error(f"Error while saving the llm output: {e}")
+        print(f"Error while saving the llm output: {e}", file=sys.stderr,)
         return 1
-    except RuntimeError as e:
-        cp.error(f"Error while generating maze: {e}")
+    except TypeError as e:
+        print(f"Error while serializing the output object: {e}", file=sys.stderr,)
         return 1
-
-    cp.print("Bye bye!")
 
     return 0
