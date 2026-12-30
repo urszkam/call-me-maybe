@@ -8,4 +8,9 @@ license = "MIT"
 authors = [
     { name = "Ula Kaminska", email = "urkamins@student.42warsaw.pl" },
 ]
-dependencies = []
+dependencies = [
+    "flake8>=7.4.1",
+    "mypy>=2.5.0",
+    "pydantic>=2.14.4",
+    "pytest>=9.2.0",
+]

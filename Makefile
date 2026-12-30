@@ -1,20 +1,26 @@
+.PHONY: install run debug test clean lint lint-strict
+
+UV			= uv run
 MYPY_FLAGS	= --warn-return-any --warn-unused-ignores
 			  --ignore-missing-imports --disallow-untyped-defs
 			  --check-untyped-defs
 
 install:
-
+	uv sync --locked
 run:
-	uv run python -m src
+	$(UV) python -m src
 debug:
-
+	$(UV) python3 -m pdb -m src
+test:
+	$(UV) python3 -m pytest -v ./tests
 clean:
+	find . -name '*cache*' -type d -exec rm -rf {} +
 
 flake:
-	flake8 .
+	$(UV) flake8 .
 
 lint: flake
-	mypy . $(MYPY_FLAGS)
+	$(UV) mypy . $(MYPY_FLAGS)
 
 lint-strict: flake
-	mypy . --strict
+	$(UV) mypy . --strict
