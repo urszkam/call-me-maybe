@@ -1,0 +1,11 @@
+[project]
+name = "callme"
+version = "0.1.0"
+description = ""
+requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "Ula Kaminska", email = "urkamins@student.42warsaw.pl" },
+]
+dependencies = []
