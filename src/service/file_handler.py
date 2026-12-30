@@ -55,4 +55,9 @@ class OutputHandler:
         os.makedirs(dir, exist_ok=True)
 
         with open(output_path, "w", encoding="utf-8") as file:
-                file.write(json.dumps(output_data))
+            json.dump(
+                [item.model_dump(mode="json")for item in output_data],
+                file,
+                indent=2,
+                ensure_ascii=False,
+            )

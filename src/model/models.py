@@ -12,7 +12,7 @@ from src.constants import TYPE_MAPPING
 
 
 class Parameter(BaseModel):
-    model_config = ConfigDict(validate_assignment=True)
+    model_config = ConfigDict(validate_assignment=True, extra="forbid")
 
     name: str = Field(..., description="Name of the input function parameter")
     type: str = Field(..., description="Type of the input function parameter")
@@ -47,10 +47,12 @@ class Parameter(BaseModel):
         self.value = value
 
 class FunctionDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(..., description="Name of the function")
     description: str = Field(..., description="Description of the function")
     parameters: list[Parameter]  = Field(..., description="Function parameters")
-    returns: list[str] = Field(..., description="Types of returned values")
+    returns: str = Field(..., description="Types of returned values")
 
     @field_validator("parameters", mode="before")
     @classmethod
@@ -71,12 +73,14 @@ class FunctionDefinition(BaseModel):
             try:
                 for param_name, details in param_input.items():
                     if (not isinstance(details, dict)
-                        or len(details.keys()) != 1):
+                        or len(details.keys()) != 1
+                        or "type" not in details.keys()):
                         raise AttributeError("Incorrect parameters structure.")
                     params.append({
                         "name":param_name,
                         "type": details.get("type")
                     })
+                return params
             except (ValueError, AttributeError) as e:
                 raise ValueError(f"Incorrect function parameter value: {e}.")
             
@@ -98,10 +102,14 @@ class FunctionDefinition(BaseModel):
         """
         if isinstance(returns_input, dict):
             try:
-                if len(returns_input.keys()) != 1:
-                    raise AttributeError("")
+                if (len(returns_input.keys()) != 1
+                    or "type" not in returns_input.keys()):
+                    raise AttributeError("Incorrect return type schema.")
 
-                return returns_input.get("type")
+                if (type_ := returns_input.get("type")) not in TYPE_MAPPING:
+                    raise ValueError("Provided function return type not recognized")
+
+                return type_
             except (ValueError, AttributeError) as e:
                 raise ValueError(f"Returned type not recognized: {e}.")
 
@@ -109,10 +117,14 @@ class FunctionDefinition(BaseModel):
 
 
 class UserPrompt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     prompt: str = Field(..., description="Content of user prompt")
 
 
 class Output(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     prompt: str = Field()
     name: str = Field()
-    parameters: list[Parameter] = Field()
+    parameters: dict[str, Any] = Field()

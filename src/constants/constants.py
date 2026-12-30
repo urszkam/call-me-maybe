@@ -4,7 +4,8 @@ TYPE_MAPPING = {
     "integer": int,
     "boolean": bool,
     "array": list,
-    "object": dict
+    "object": dict,
+    "null": type(None)
 }
 
 SYSTEM_PROMPT = ""
