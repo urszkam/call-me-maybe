@@ -9,8 +9,18 @@ authors = [
     { name = "Ula Kaminska", email = "urkamins@student.42warsaw.pl" },
 ]
 dependencies = [
+    "accelerate>=1.15.0",
     "flake8>=7.4.1",
+    "llm-sdk",
     "mypy>=2.5.0",
     "pydantic>=2.14.4",
     "pytest>=9.2.0",
 ]
+
+[tool.uv.workspace]
+members = [
+    "llm_sdk",
+]
+
+[tool.uv.sources]
+llm-sdk = { workspace = true }
