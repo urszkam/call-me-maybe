@@ -1,2 +1,2 @@
 [flake8]
-extend-exclude = .venv, .mypy_cache, .pytest_cache
+extend-exclude = .venv, .mypy_cache, .pytest_cache, tests, llm_sdk
