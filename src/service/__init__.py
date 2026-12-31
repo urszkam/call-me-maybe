@@ -1,3 +1,3 @@
-from .file_handler import InputHandler, OutputHandler
+from .file_handler import InputHandler, OutputHandler, RawInputData
 
-__all__ = ["InputHandler", "OutputHandler"]
+__all__ = ["InputHandler", "OutputHandler", "RawInputData"]

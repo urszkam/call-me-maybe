@@ -4,18 +4,22 @@ import json
 from json import JSONDecodeError
 from pydantic import ValidationError
 
-from llm_sdk import Small_LLM_Model
-
-from src.service import InputHandler, OutputHandler
+from src.service import InputHandler, OutputHandler, RawInputData
 from src.model import FunctionDefinition, UserPrompt, Parameter, Output
 
 
 def _create_function_selection_prompt(
-        prompt: str,
-        tools: list[FunctionDefinition]
-    ) -> str:
-    """
-    
+    prompt: str,
+    tools: list[FunctionDefinition]
+) -> str:
+    """Build a prompt for choosing a function.
+
+    Args:
+        prompt: User request.
+        tools: Available functions.
+
+    Returns:
+        The prompt text for the model.
     """
     content = {
         "request": prompt,
@@ -35,9 +39,21 @@ def _create_function_selection_prompt(
 
 
 def _get_function_definition(
-        tool_name: str,
-        tools: list[FunctionDefinition]
-    ) -> FunctionDefinition:
+    tool_name: str,
+    tools: list[FunctionDefinition]
+) -> FunctionDefinition:
+    """Find a function by name.
+
+    Args:
+        tool_name: Name to look up.
+        tools: Available functions.
+
+    Returns:
+        The matching function definition.
+
+    Raises:
+        ValueError: If the name is missing from the list.
+    """
     for tool in tools:
         if tool.name == tool_name:
             return tool
@@ -46,22 +62,30 @@ def _get_function_definition(
 
 
 def _create_parameter_extraction_prompt(
-        prompt: str,
-        tool_description: str,
-        params: list[Parameter],
-        param: Parameter
-    ) -> str:
-    """
-    
+    prompt: str,
+    tool_description: str,
+    params: list[Parameter],
+    param: Parameter
+) -> str:
+    """Build a prompt for extracting one argument value.
+
+    Args:
+        prompt: User request.
+        tool_description: Description of the chosen function.
+        params: Parameters with any values already extracted.
+        param: Parameter to extract next.
+
+    Returns:
+        The prompt text for the model.
     """
     content = {
         "request": prompt,
         "chosen_tool": {
             "description": tool_description,
             "already extracted parameters": {
-                p.name : p.value for p in params if p.value is not None
+                p.name: p.value for p in params if p.value is not None
             },
-            "current parameter to be extracted": {param.name : param.type}
+            "current parameter to be extracted": {param.name: param.type}
         }
     }
 
@@ -73,14 +97,23 @@ def _create_parameter_extraction_prompt(
         f"{content_json}"
     )
 
+
 def get_allowed_tokens(
-        encoded_tools: list[list[int]],
-        generated_ids: list[int]
-    ) -> set[int]:
-    allowed_tokens: list[int] = []
+    encoded_tools: list[list[int]],
+    generated_ids: list[int]
+) -> set[int]:
+    """Find the next tokens that can continue a function name.
+
+    Args:
+        encoded_tools: Token IDs for each function name.
+        generated_ids: Token IDs generated so far.
+
+    Returns:
+        The allowed next token IDs.
+    """
     curr_idx: int = len(generated_ids)
-    allowed_tokens = [
-        tool[curr_idx] 
+    allowed_tokens: list[int] = [
+        tool[curr_idx]
         for tool in encoded_tools
         if len(tool) > curr_idx and generated_ids == tool[:curr_idx]
     ]
@@ -89,30 +122,27 @@ def get_allowed_tokens(
 
 
 def run_controller(func_def: str, input: str, output: str) -> int:
-    """Run the maze TUI application and report configuration errors.
-
-    File reading, encoding and configuration syntax errors are displayed
-    to the user and cause the application to return 1.
+    """Read the input files and write the function call results.
 
     Args:
-        func_def: name of the file with function definitions.
-        input: name of the file of input prompts.
-        output: name of the file of the output.
+        func_def: Path to the function definitions.
+        input: Path to the user prompts.
+        output: Path to the output file.
 
     Returns:
-        1 if ends with error, otherwise 0
+        0 on success or 1 for a handled error.
     """
     input_handler = InputHandler()
 
     try:
-        func_def_data: list[dict[str, str | dict[str, str | dict[str, str]]]] = input_handler.get_data(func_def)
-        user_prompt_data: list[dict[str, str | dict[str, str | dict[str, str]]]] = input_handler.get_data(input)
+        func_def_data: RawInputData = input_handler.get_data(func_def)
+        user_prompt_data: RawInputData = input_handler.get_data(input)
     except (OSError, UnicodeError, ValueError, JSONDecodeError) as e:
         print(e, file=sys.stderr)
         return 1
 
-    tools = []
-    prompts = []
+    tools: list[FunctionDefinition] = []
+    prompts: list[UserPrompt] = []
 
     try:
         for tool in func_def_data:
@@ -130,19 +160,19 @@ def run_controller(func_def: str, input: str, output: str) -> int:
         print(e, file=sys.stderr)
         return 1
 
-    model = Small_LLM_Model()
-    for tool in tools:
-        ids = model.encode(tool.name)[0].tolist()
-        print(tool.name, ids)
-        print([model.decode([i]) for i in ids])
+    # model = Small_LLM_Model()
+    # for tool in tools:
+    #     ids = model.encode(tool.name)[0].tolist()
+    #     print(tool.name, ids)
+    #     print([model.decode([i]) for i in ids])
     output_data: list[Output] = []
 
-    encoded_tools = [
-        model.encode(tool.name)[0].tolist()
-        for tool in tools
-    ]
+    # encoded_tools = [
+    #     model.encode(tool.name)[0].tolist()
+    #     for tool in tools
+    # ]
 
-    generated_ids: list[int] = []
+    # generated_ids: list[int] = []
 
     # try:
     #     for prompt in prompts:
@@ -170,7 +200,8 @@ def run_controller(func_def: str, input: str, output: str) -> int:
     #         output_call = Output.model_validate(
     #             "prompt": prompt.prompt,
     #             "name": chosen_tool.name,
-    #             "parameters": {param.name: param.value for param in tool_params}
+    #             "parameters": {param.name: param.value
+    #               for param in tool_params}
     #         )
 
     #         output_data.append(output_call)
@@ -189,8 +220,8 @@ def run_controller(func_def: str, input: str, output: str) -> int:
         "prompt": prompts[0].prompt,
         "name": tools[0].name,
         "parameters": {
-            tools[0].parameters[0].name : tools[0].parameters[0].value,
-            tools[0].parameters[1].name : tools[0].parameters[1].value
+            tools[0].parameters[0].name: tools[0].parameters[0].value,
+            tools[0].parameters[1].name: tools[0].parameters[1].value
         }
     })
 
@@ -203,7 +234,9 @@ def run_controller(func_def: str, input: str, output: str) -> int:
         print(f"Error while saving the llm output: {e}", file=sys.stderr,)
         return 1
     except TypeError as e:
-        print(f"Error while serializing the output object: {e}", file=sys.stderr,)
+        print(
+            f"Error while serializing the output object: {e}",
+            file=sys.stderr)
         return 1
 
     return 0

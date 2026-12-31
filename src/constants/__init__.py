@@ -1,3 +1,3 @@
-from .constants import SYSTEM_PROMPT, TYPE_MAPPING
+from .constants import TYPE_MAPPING
 
-__all__ = ["SYSTEM_PROMPT", "TYPE_MAPPING"]
+__all__ = ["TYPE_MAPPING"]
