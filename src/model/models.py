@@ -4,7 +4,9 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
-    ValidationInfo
+    ValidationInfo,
+    ValidationError,
+    TypeAdapter
 )
 
 from src.constants import TYPE_MAPPING
@@ -48,7 +50,7 @@ class Parameter(BaseModel):
             info: Validation context with the parameter type.
 
         Returns:
-            The same value, including None.
+            The converted value, including None for JSON null.
 
         Raises:
             ValueError: If the value has the wrong type.
@@ -58,10 +60,17 @@ class Parameter(BaseModel):
         if value is None or parameter_type is None:
             return value
 
-        if not isinstance(value, TYPE_MAPPING[parameter_type]):
-            raise ValueError("Value of the parameter must match its type")
+        expected_type = TYPE_MAPPING[parameter_type]
+        adapter = TypeAdapter(expected_type)
 
-        return value
+        try:
+            if parameter_type == "null" and isinstance(value, str):
+                return adapter.validate_json(value)
+            return adapter.validate_python(value)
+        except ValidationError as e:
+            raise ValueError(
+                "Value of the parameter must match its type"
+            ) from e
 
     def set_value(self, value: Any) -> None:
         """Set the parameter value.

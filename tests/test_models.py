@@ -110,6 +110,15 @@ def test_invalid_parameter_values(type_: str, value: Any) -> None:
     assert "Value of the parameter must match its type" in str(err.value)
 
 
+def test_null_parameter() -> None:
+    """Convert the JSON literal null and reject a quoted string."""
+    param = Parameter(name="value", type="null")
+    param.set_value("null")
+    assert param.value is None
+    with pytest.raises(ValidationError):
+        param.set_value('"null"')
+
+
 def test_valid_prompt() -> None:
     """Test successful initialization with standard and default values."""
     user_prompt = UserPrompt.model_validate({
