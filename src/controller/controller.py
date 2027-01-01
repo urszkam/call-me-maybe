@@ -1,11 +1,38 @@
 import sys
 import json
 
+from copy import deepcopy
 from json import JSONDecodeError
+from pathlib import Path
+from string import digits
 from pydantic import ValidationError
+
+from llm_sdk import Small_LLM_Model as SLM
 
 from src.service import InputHandler, OutputHandler, RawInputData
 from src.model import FunctionDefinition, UserPrompt, Parameter, Output
+from src.constants import NUMBER_VALUES, BOOL_VALUES, NULL_VALUE, INTEGER_VALUES
+
+
+def _get_eos_token(model: SLM) -> str:
+    """Read the EOS token from the model's tokenizer configuration.
+    
+    Args:
+        model: specific SLM model used in the program
+    
+    Returns:
+        String token value for a given model.
+    """
+    tokenizer_path = Path(model.get_path_to_tokenizer_file())
+    config_path = tokenizer_path.with_name("tokenizer_config.json")
+    config = InputHandler().get_config(config_path)
+
+    token = config.get("eos_token")
+    if isinstance(token, dict):
+        token = token.get("content")
+    if not isinstance(token, str) or not token:
+        raise ValueError(f"Missing or invalid eos_token in {config_path}")
+    return token
 
 
 def _create_function_selection_prompt(
@@ -21,21 +48,17 @@ def _create_function_selection_prompt(
     Returns:
         The prompt text for the model.
     """
-    content = {
-        "request": prompt,
-        "tools": [
-            {"name": tool.name, "description": tool.description}
-            for tool in tools
-        ]
-    }
-
-    content_json = json.dumps(content)
-
-    return (
-        "Choose the most suitable tool for the request."
-        "Return only the exact name of the chosen tool."
-        f"Information on tools: {content_json}"
+    functions = "\n".join(
+        f"{tool.name}: {tool.description}" for tool in tools
     )
+    return (
+        "Choose the function that best matches the user request. "
+        "Return only its exact name.\n"
+        f"Available functions:\n{functions}\n"
+        f"User request: {prompt}\n"
+        "Function name: "
+    )
+
 
 
 def _get_function_definition(
@@ -78,35 +101,32 @@ def _create_parameter_extraction_prompt(
     Returns:
         The prompt text for the model.
     """
-    content = {
-        "request": prompt,
-        "chosen_tool": {
-            "description": tool_description,
-            "already extracted parameters": {
-                p.name: p.value for p in params if p.value is not None
-            },
-            "current parameter to be extracted": {param.name: param.type}
-        }
-    }
-
-    content_json = json.dumps(content)
-
+    signature = ", ".join(f"{p.name} ({p.type})" for p in params)
+    position = params.index(param) + 1
+    key = json.dumps(param.name)
     return (
-        "Extract the next parameter from the request."
-        "Return only the parameter value of the required data type."
-        f"{content_json}"
+        "Extract one argument from the request. Do not compute the result.\n"
+        f"Function: {tool_description}\n"
+        f"Parameters in order: {signature}\n"
+        f"Request: {prompt}\n"
+        f"Return only argument {position} ({param.name}) as a JSON object "
+        f"with exactly one key, {key}.\n"
+        f"{{{key}: "
     )
+
 
 
 def get_allowed_tokens(
     encoded_tools: list[list[int]],
-    generated_ids: list[int]
+    generated_ids: list[int],
+    eos_token_id: int
 ) -> set[int]:
     """Find the next tokens that can continue a function name.
 
     Args:
         encoded_tools: Token IDs for each function name.
         generated_ids: Token IDs generated so far.
+        eos_token_id: Token id for end of sequence
 
     Returns:
         The allowed next token IDs.
@@ -118,7 +138,129 @@ def get_allowed_tokens(
         if len(tool) > curr_idx and generated_ids == tool[:curr_idx]
     ]
 
+    if generated_ids in encoded_tools:
+        allowed_tokens.append(eos_token_id)
+
     return set(allowed_tokens)
+
+
+def _get_allowed_number_tokens(
+    encoded_allowed_values: dict[str, int],
+    generated_ids: list[int],
+    stop_token_ids: set[int]
+) -> set[int] | None:
+    """Find the next tokens that can continue a number.
+
+    Args:
+        encoded_tools: Token IDs for each value.
+        generated_ids: Token IDs generated so far.
+        stop_token_ids: Tokens that can end a complete number.
+
+    Returns:
+        The allowed next token IDs.
+    """
+    zero = [encoded_allowed_values["0"]]
+    minus_zero = [encoded_allowed_values["-"], *zero]
+
+    if generated_ids in [zero, minus_zero]:
+        allowed = {encoded_allowed_values["e"], *stop_token_ids}
+        if "." in encoded_allowed_values:
+            allowed.add(encoded_allowed_values["."])
+        return allowed
+
+    encoding_map = encoded_allowed_values.copy()
+    last_id: int | None = None
+
+    if len(generated_ids) == 0:
+        encoding_map.pop(".", None)
+        encoding_map.pop("e", None)
+        encoding_map.pop("+", None)
+    else:
+        last_id = generated_ids[-1]
+        if last_id in [
+            encoded_allowed_values.get(char) for char in "-."]:
+            encoding_map.pop("e", None)
+            if last_id == encoded_allowed_values["-"]:
+                encoding_map.pop(".", None)
+
+        if last_id != encoded_allowed_values["e"]:
+            encoding_map.pop("+", None)
+            encoding_map.pop("-", None)
+
+        for char in ".e":
+            if encoded_allowed_values.get(char) in generated_ids:
+                encoding_map.pop(char, None)
+                if char == "e":
+                    encoding_map.pop(".", None)
+
+    allowed_tokens: set[int] = set(encoding_map.values())
+    if (last_id in [encoded_allowed_values[d] for d in digits]):
+        allowed_tokens.update(stop_token_ids)
+
+    return allowed_tokens
+
+
+def _get_allowed_bool_tokens(
+    encoded_allowed_values: dict[str, int],
+    generated_ids: list[int],
+    eos_token_id: int
+) -> set[int] | None:
+    """Find the next tokens that can continue a bool.
+
+    Args:
+        encoded_tools: Token ids for each bool.
+        generated_ids: Token ids generated so far.
+        eos_token_id: Token id for end of sequence
+
+    Returns:
+        The allowed next token IDs.
+    """
+    if not generated_ids:
+        return set(encoded_allowed_values.values()) 
+
+    return {eos_token_id}
+
+
+def mask_logits(logits: list[float], allowed_tokens: set[int]) -> list[float]:
+    """ Change not allowed logits values to -inf
+        to avoid choosing them by the model
+
+    Args:
+        logits:
+        allowed_tokens:
+
+    Returns:
+        List of logits values
+    """
+    return [
+        logit if idx in allowed_tokens else float('-inf')
+        for idx, logit in enumerate(logits)
+    ]
+
+
+def _get_allowed_values(param_type: str) -> list[str] | None:
+    allowed_values = {
+        "number": list(NUMBER_VALUES),
+        "boolean": BOOL_VALUES,
+        "null": NULL_VALUE,
+        "integer": list(INTEGER_VALUES)
+    }
+
+    return allowed_values.get(param_type)
+
+
+def _is_sequence_finished(generated_ids: list[int], eos_token_id: int) -> bool:
+    """ Checks if the sequence of ids is a finished sequence.
+
+    Args:
+        generated_ids:
+        eos_token_id: Token id for end of sequence
+
+    Returns:
+        True whether the last id in the sequence is the end of sequence
+            else False
+    """
+    return bool(generated_ids) and generated_ids[-1] == eos_token_id
 
 
 def run_controller(func_def: str, input: str, output: str) -> int:
@@ -160,72 +302,114 @@ def run_controller(func_def: str, input: str, output: str) -> int:
         print(e, file=sys.stderr)
         return 1
 
-    # model = Small_LLM_Model()
+    model = SLM()
+    eos_token = _get_eos_token(model)
+    eos_token_id = model.encode(eos_token)[0].tolist()[0]
+    (closing_brace_id,) = model.encode("}")[0].tolist()
+    number_stop_ids = {eos_token_id, closing_brace_id}
+
     # for tool in tools:
     #     ids = model.encode(tool.name)[0].tolist()
     #     print(tool.name, ids)
     #     print([model.decode([i]) for i in ids])
+
+
+    encoded_tools = [
+        model.encode(tool.name)[0].tolist()
+        for tool in tools
+    ]
+    # vocab_path = model.get_path_to_vocab_file()
+
+    # with open(vocab_path, encoding="utf-8") as file:
+    #     vocab = json.load(file)
+
+    # print(type(vocab))
+    # print(len(vocab))
+    # print(list(vocab.items())[:20])
+    # id_to_token = {
+    #     token_id: token
+    #     for token, token_id in vocab.items()
+    # }
+
+    # for text in ['hello', ' hello', '\n', 'ą', '{"', '": ', ' true']:
+    #     ids = model.encode(text)[0].tolist()
+    #     for token_id in ids:
+    #         print(
+    #             token_id,
+    #             repr(id_to_token[token_id]),
+    #             repr(model.decode([token_id]))
+    #         )
+
     output_data: list[Output] = []
+    try:
+        for prompt in prompts:
+            prompt_text = _create_function_selection_prompt(
+                prompt.prompt, tools
+            )
 
-    # encoded_tools = [
-    #     model.encode(tool.name)[0].tolist()
-    #     for tool in tools
-    # ]
+            token_ids: list[int] = model.encode(prompt_text)[0].tolist()
+            generated_ids: list[int] = []
 
-    # generated_ids: list[int] = []
+            while not _is_sequence_finished(generated_ids, eos_token_id):
+                allowed_tokens = get_allowed_tokens(
+                    encoded_tools, generated_ids, eos_token_id)
+                logits: list[float] = model.get_logits_from_input_ids(
+                    token_ids + generated_ids)
+                masked_logits: list[float] = mask_logits(logits, allowed_tokens)
+                next_token_id: int = masked_logits.index(max(masked_logits))
+                generated_ids.append(next_token_id)
 
-    # try:
-    #     for prompt in prompts:
-    #         prompt_text = _create_function_selection_prompt(
-    #             prompt.prompt, tools
-    #         )
-    #         token_ids = model.encode(prompt_text)[0].tolist()
+            chosen_tool_name = model.decode(generated_ids)
+            chosen_tool: FunctionDefinition = _get_function_definition(
+                chosen_tool_name, tools
+            )
 
-    #         chosen_tool_name = "..."
-    #         chosen_tool: FunctionDefinition = _get_function_definition(
-    #             chosen_tool_name, tools
-    #         )
+            tool_params: list[Parameter] = deepcopy(chosen_tool.parameters)
 
-    #         tool_params: list[Parameter] = chosen_tool.parameters.deepcopy()
-    #         for param in tool_params:
-    #             prompt_text: str = _create_parameter_extraction_prompt(
-    #                 prompt.prompt, chosen_tool.description,
-    #                 extracted_params, param
-    #             )
+            for param in tool_params:
+                prompt_text: str = _create_parameter_extraction_prompt(
+                    prompt.prompt, chosen_tool.description,
+                    tool_params, param
+                )
+                generated_ids: list[int] = []
+                token_ids: list[int] = model.encode(prompt_text)[0].tolist()
+                allowed_values: list[int] = _get_allowed_values(param.type)
+                encoded_tokens = [
+                    model.encode(allowed_value)[0].tolist()[0]
+                    for allowed_value in allowed_values
+                ]
+                allowed_encoded_values = dict(zip(allowed_values, encoded_tokens))
+                while True:
+                    allowed_tokens = _get_allowed_number_tokens(
+                        allowed_encoded_values, generated_ids, number_stop_ids)
+                    logits: list[float] = model.get_logits_from_input_ids(
+                        token_ids + generated_ids)
+                    masked_logits: list[float] = mask_logits(logits, allowed_tokens)
+                    next_token_id: int = masked_logits.index(max(masked_logits))
+                    if next_token_id in number_stop_ids:
+                        break
+                    generated_ids.append(next_token_id)
 
-    #             token_ids = model.encode(prompt_text)[0].tolist()
-    #             extracted_value = ...
-    #             param.set_value(extracted_value)
+                extracted_value = model.decode(generated_ids)
+                param.set_value(extracted_value)
 
-    #         output_call = Output.model_validate(
-    #             "prompt": prompt.prompt,
-    #             "name": chosen_tool.name,
-    #             "parameters": {param.name: param.value
-    #               for param in tool_params}
-    #         )
+            output_call = Output.model_validate({
+                "prompt": prompt.prompt,
+                "name": chosen_tool.name,
+                "parameters": {
+                    param.name: param.value
+                    for param in tool_params
+                }
+            })
 
-    #         output_data.append(output_call)
+            output_data.append(output_call)
 
-    # except ValidationError as e:
-    #     print("Config Validation Error(s):")
-    #     for error in e.errors():
-    #         field = f"{error['loc'][0]}: " if error['loc'] else ""
-    #         print(f"  - {field}{error['msg']}", file=sys.stderr)
-    #     return 1
-
-    # test output data
-    tools[0].parameters[0].set_value(3)
-    tools[0].parameters[1].set_value(2)
-    out_example = Output.model_validate({
-        "prompt": prompts[0].prompt,
-        "name": tools[0].name,
-        "parameters": {
-            tools[0].parameters[0].name: tools[0].parameters[0].value,
-            tools[0].parameters[1].name: tools[0].parameters[1].value
-        }
-    })
-
-    output_data.append(out_example)
+    except ValidationError as e:
+        print("Validation Error(s):")
+        for error in e.errors():
+            field = f"{error['loc'][0]}: " if error['loc'] else ""
+            print(f"  - {field}{error['msg']}", file=sys.stderr)
+        return 1
 
     output_handler = OutputHandler()
     try:
