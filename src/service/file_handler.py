@@ -30,18 +30,27 @@ class InputHandler:
             UnicodeDecodeError: If the file is not valid UTF-8.
             json.JSONDecodeError: If the file is not a valid json.
         """
+        return cast(RawInputData, self._read_json(file_path))
+
+    def get_config(self, file_path: str | Path) -> dict[str, object]:
+        """Read a configuration stored as a JSON object."""
+        config = self._read_json(file_path)
+        if not isinstance(config, dict):
+            raise ValueError(f"Expected a JSON object in {file_path}")
+        return config
+
+    def _read_json(self, file_path: str | Path) -> object:
+        """Load a UTF-8 encoded JSON file."""
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(
                 f"Error: File '{path}' not found")
 
         with open(path, "r", encoding="utf-8") as file:
-            return cast(RawInputData, json.load(file))
+            return json.load(file)
 
 
 class OutputHandler:
-    """Class responsible for saving the output of function calls to the file.
-    """
     def save_output(self, output_path: str, output_data: list[Output]) -> None:
         """Write output function calls to a json file.
 

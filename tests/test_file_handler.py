@@ -129,3 +129,16 @@ def test_output_handler_saves_function_calls(tmp_path: Path) -> None:
     content = path.read_text(encoding="utf-8")
     assert json.loads(content) == [expected]
     assert '"prompt here"' in content
+
+
+def test_get_config(tmp_path: Path) -> None:
+    path = tmp_path / "tokenizer_config.json"
+    path.write_text('{"eos_token": "</s>"}', encoding="utf-8")
+    assert InputHandler().get_config(path) == {"eos_token": "</s>"}
+
+
+def test_get_config_rejects_list(tmp_path: Path) -> None:
+    path = tmp_path / "tokenizer_config.json"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="Expected a JSON object"):
+        InputHandler().get_config(path)
