@@ -155,8 +155,8 @@ tests/test_models.py::test_invalid_function_definition_extra_value PASSED       
 ## Resources
 ### Documentation:
 - [JSON library](https://docs.python.org/3/library/json.html)
-- []()
-- []()
+- [Argument parser](https://docs.python.org/3/library/argparse.html)
+- [Pytest](https://docs.pytest.org/en/stable/contents.html)
 - []()
 - []()
 - []()
